@@ -8,7 +8,7 @@ holds the Hypixel API key, caches, and rate-limits.
 ## Endpoints
 
 All endpoints answer JSON; all but `/checklist` are `GET`. Errors look like `{"error": "message", "code": "rate_limited"}`.
-Requests that carry a browser `Origin` header are refused, except `/checklist`, `/player`, `/texture` and `/magic-find/prices` from the website (CORS for
+Requests that carry a browser `Origin` header are refused, except `/checklist`, `/player`, `/texture` and `/magic-find/*` from the website (CORS for
 `https://skyprogression.dev`, `https://www.skyprogression.dev` and the Astro dev server `http://localhost:4321`).
 
 | Endpoint | What it returns |
@@ -18,6 +18,7 @@ Requests that carry a browser `Origin` header are refused, except `/checklist`, 
 | `/profile?uuid=<32 hex>[&fresh=1]` | The raw Hypixel `v2/skyblock/profiles` body, passed through unparsed (max 16 MB). `X-Fetched-At` says when it was fetched; `X-Cache` is `HIT`, `STALE` or `MISS` |
 | `/prices` | `{"updatedAt", "prices": {id: {buy, sell, source, updatedAt, available, npc?, npcUpdatedAt?}}, "mayor": [...] \| null, "complete", "bazaarAt"}` |
 | `/magic-find/prices` | `{"updatedAt", "prices": {id: {buy, source, updatedAt}}}`: the IDs in `src/magic-find-ids.json` that have a price, for the website's Magic Find planner (CORS for the website, cached 60 s) |
+| `/magic-find/profile?ign=` | `{"player", "uuid", "fetchedAt", "data": <Hypixel profiles answer>}` for the website's Magic Find planner, which reads it in the browser (CORS for the website; same profile cache and limits as `/profile`, plus the website's lookup limit) |
 | `/resale?tag=<item>&Rarity=...` | `{"price": {...} \| null}`: Coflnet's lowest BIN for one item copy with its modifiers |
 | `/player?ign=` (or `uuid=`)`&view=&profile=&method=&price=&cost=&god=&gear=` | One page of the website's player pages, computed on the relay by the same engine as the mod: `view` is `overview`, `gear`, `upgrades`, `methods`, `start` or `hotm`; `method` a mod `MiningMethod` name (default `MF_GEMS`); `price` `INSTANT_SELL`, `SELL_OFFER` or `NPC_SELL`; `cost` `INSTANT_BUY` (default) or `BUY_ORDER` (Bazaar purchases at the top buy order, which fills only when a seller accepts it; Auction House items stay at the lowest BIN); `god=false` without God Potion; `gear=equipped` (gear view) uses what is worn instead of the best owned. Every answer has `player`, `uuid`, `fetchedAt`, `pricesAt`, `profile`, `profiles`, `api`, the method, price and cost lists (`costMode`, `costModes`) and `model` (skin texture hash and worn armor for the 3D model), plus the view's data. Max 2 MB |
 | `/texture/<hash>` | A skin or player-head PNG from `textures.minecraft.net` (which sends no CORS headers), max 128 KB, cached for a day |

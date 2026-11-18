@@ -189,6 +189,23 @@ export async function profileEntry(uuid: string, fresh: boolean, env: Env, ctx: 
   }
 }
 
+/**
+ * GET /magic-find/profile?ign=: the website's Magic Find planner reads stats, gear, Bestiary and pets from the raw
+ * profiles answer in the browser. Same profile source as /profile (cache, relay, then this Worker's key, per-player and
+ * Hypixel limits); the body is spliced in unparsed, as /checklist does, because parsing it costs more CPU than the
+ * Worker has.
+ */
+export async function magicFindProfile(url: URL, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const ign = (url.searchParams.get("ign") ?? "").trim();
+  if (!/^[A-Za-z0-9_]{1,16}$/.test(ign)) throw new HttpError(400, "bad_request", "Enter a valid Minecraft name.");
+  const { id, name } = await uuid(ign, env, ctx);
+  const { entry, state } = await profileEntry(id, false, env, ctx);
+  const head = JSON.stringify({ player: name, uuid: id, fetchedAt: new Date(entry.at).toISOString() });
+  return new Response(new Blob([`${head.slice(0, -1)},"data":`, entry.body, "}"]), {
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Cache": state },
+  });
+}
+
 const names = new Map<string, { at: number; id: string; name: string } | { at: number; missing: true }>();
 
 /** A name already resolved in this location (memory, then the Cache API), without asking anyone; null when unknown here. */

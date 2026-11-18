@@ -2,7 +2,7 @@ import { checklist, cors, preflight } from "./checklist";
 import { player, texture } from "./player";
 import { HttpError, error, json } from "./http";
 import { magicFindPrices, priceStatus, prices, refreshPrices, resale } from "./prices";
-import { profile, relayUrl, uuid } from "./profile";
+import { magicFindProfile, profile, relayUrl, uuid } from "./profile";
 
 export interface Env {
   /** Hypixel API key (Worker secret). Without it /profile answers 503; prices still work. */
@@ -36,13 +36,16 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     if (!(await env.IP_LIMIT.limit({ key: ip })).success) throw new HttpError(429, "rate_limited", "Too many requests. Wait a minute.", 60);
     return url.pathname === "/player" ? player(request, env, ctx) : texture(request, ctx);
   }
-  if (url.pathname === "/magic-find/prices") {
-    // The website's Magic Find planner: its item prices from the bundle, GET with CORS for the same pages.
+  if (url.pathname === "/magic-find/prices" || url.pathname === "/magic-find/profile") {
+    // The website's Magic Find planner: its item prices from the bundle, and a player's raw profiles. GET with CORS for
+    // the same pages; profile lookups also count towards the website's lookup limit.
     if (request.method !== "GET") throw new HttpError(405, "method", "GET required.");
     cors(request);
     const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
     if (!(await env.IP_LIMIT.limit({ key: ip })).success) throw new HttpError(429, "rate_limited", "Too many requests. Wait a minute.", 60);
-    return magicFindPrices(env);
+    if (url.pathname === "/magic-find/prices") return magicFindPrices(env);
+    if (!(await env.CHECKLIST_LIMIT.limit({ key: ip })).success) throw new HttpError(429, "rate_limited", "Too many lookups. Wait a minute.", 60);
+    return magicFindProfile(url, env, ctx);
   }
   if (request.method !== "GET") throw new HttpError(405, "method", "GET required.");
   // Browsers send Origin on cross-site requests; the mod does not. No CORS: pages cannot use the other endpoints.
@@ -83,7 +86,7 @@ export default {
     }
     // Allowed pages also need CORS headers on errors, or the browser hides the message.
     const path = new URL(request.url).pathname;
-    if (path === "/checklist" || path === "/player" || path === "/magic-find/prices" || path.startsWith("/texture/")) {
+    if (path === "/checklist" || path === "/player" || path.startsWith("/magic-find/") || path.startsWith("/texture/")) {
       let headers: Record<string, string> = {};
       try { headers = cors(request); } catch { /* Other origins get no CORS headers. */ }
       for (const [k, v] of Object.entries(headers)) response.headers.set(k, v);
