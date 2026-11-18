@@ -71,7 +71,7 @@ The cron trigger runs every 3 minutes and does one small step each time, so a ru
 - Bazaar items: one call to Hypixel's public `v2/skyblock/bazaar` every ~15 minutes. `buy` is the lowest sell
   offer (instant buy), `sell` the highest buy order (instant sell), Bazaar tax not included.
 - Auction House items and level-100 pets: Coflnet `item/price/<id>/current` and `.../bin` lookups, 40 per run
-  (about 190 items, so each quote is at most ~15 minutes old).
+  (about 235 items, so each quote is at most ~20 minutes old).
 - NPC sell prices: `npc_sell_price` from the official `v2/resources/skyblock/items`, every 6 hours.
 - Mayor and minister perks: `v2/resources/skyblock/election`, every 20 minutes.
 
@@ -87,6 +87,10 @@ changes:
 ```bash
 ./gradlew :core:exportPriceIds -PpriceIdsOut=../SkyProgression-API/src/price-ids.json
 ```
+
+`src/magic-find-ids.json` lists the extra IDs the website's Magic Find planner (`/magic-find/`) reads: its
+upgrade sources and the drops of the mobs it covers. `ITEM;RARITY` (for example `PULSE_RING;RARE`) is the lowest
+BIN of that rarity. IDs already in `price-ids.json` are left out.
 
 ### Resale
 

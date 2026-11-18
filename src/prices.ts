@@ -1,6 +1,7 @@
 import { HttpError, boundedJson, boundedText, get, json } from "./http";
 import type { Env } from "./index";
 import ids from "./price-ids.json";
+import magicFindIds from "./magic-find-ids.json";
 
 /**
  * The price bundle is rebuilt by the cron trigger in small steps so each run stays inside the free plan
@@ -41,7 +42,8 @@ export interface Bundle {
   status: { bazaarAt: number; npcAt: number; mayorAt: number; bazaarIds: string[]; fetched: Record<string, number> };
 }
 
-const ITEM_IDS: string[] = ids.items;
+/** The mod's ids plus the website's Magic Find planner ids (its sources and the drops of the mobs it covers). */
+const ITEM_IDS: string[] = [...new Set([...ids.items, ...magicFindIds.items])];
 const NPC_IDS: string[] = ids.npc;
 
 function empty(): Bundle {
@@ -139,15 +141,20 @@ function noQuote(status: number): boolean {
   return status === 404 || status === 204 || status === 400;
 }
 
-/** Coflnet: current buy/sell for an Auction House item, or the lowest BIN of a "PET_TYPE;RARITY;LEVEL" key. */
+/**
+ * Coflnet: current buy/sell for an Auction House item, or the lowest BIN of a "PET_TYPE;RARITY;LEVEL" key
+ * (or "ITEM;RARITY" for one rarity of an item, such as a Rare Pulse Ring).
+ */
 async function auctionQuote(id: string): Promise<Price | null> {
   if (id.includes(";")) {
     const [tag, rarity, level] = id.split(";");
-    const response = await get(`https://sky.coflnet.com/api/item/price/${encodeURIComponent(tag)}/bin?Rarity=${encodeURIComponent(rarity)}&PetLevel=${encodeURIComponent(level)}`);
+    const petLevel = level ? `&PetLevel=${encodeURIComponent(level)}` : "";
+    const response = await get(`https://sky.coflnet.com/api/item/price/${encodeURIComponent(tag)}/bin?Rarity=${encodeURIComponent(rarity)}${petLevel}`);
     if (response.status !== 200) return noQuote(response.status) ? null : Promise.reject(new Error(`coflnet ${response.status}`));
     const body = await boundedJson<{ lowest?: number }>(response, 64 * 1024);
     const lowest = Number(body.lowest ?? 0);
-    return { buy: lowest, sell: 0, source: `Auction House lowest BIN, level ${level} (Coflnet)`, updatedAt: "Current lowest BIN", available: lowest > 0 };
+    const what = level ? `level ${level}` : rarity.toLowerCase();
+    return { buy: lowest, sell: 0, source: `Auction House lowest BIN, ${what} (Coflnet)`, updatedAt: "Current lowest BIN", available: lowest > 0 };
   }
   const response = await get(`https://sky.coflnet.com/api/item/price/${encodeURIComponent(id)}/current?minAgeSeconds=120`);
   if (response.status !== 200) return noQuote(response.status) ? null : Promise.reject(new Error(`coflnet ${response.status}`));
