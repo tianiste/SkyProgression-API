@@ -246,6 +246,19 @@ export async function prices(env: Env): Promise<Response> {
   });
 }
 
+const MAGIC_FIND_IDS: string[] = magicFindIds.items;
+
+/** The Magic Find planner page's prices: only its ids, as { id: { buy, source, updatedAt } } (buy > 0 only). */
+export async function magicFindPrices(env: Env): Promise<Response> {
+  const b = JSON.parse(await bundleText(env)) as Bundle;
+  const out: Record<string, { buy: number; source: string; updatedAt: string }> = {};
+  for (const id of MAGIC_FIND_IDS) {
+    const p = b.prices[id];
+    if (p && p.buy > 0) out[id] = { buy: p.buy, source: p.source, updatedAt: p.updatedAt };
+  }
+  return json({ updatedAt: b.updatedAt, prices: out }, 200, { "Cache-Control": "public, max-age=60" });
+}
+
 export async function priceStatus(env: Env): Promise<{ updatedAt: string; count: number } | null> {
   const text = memoryBundle?.text ?? (await env.PRICES.get(BUNDLE_KEY));
   if (!text) return null;

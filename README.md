@@ -8,7 +8,7 @@ holds the Hypixel API key, caches, and rate-limits.
 ## Endpoints
 
 All endpoints answer JSON; all but `/checklist` are `GET`. Errors look like `{"error": "message", "code": "rate_limited"}`.
-Requests that carry a browser `Origin` header are refused, except `/checklist`, `/player` and `/texture` from the website (CORS for
+Requests that carry a browser `Origin` header are refused, except `/checklist`, `/player`, `/texture` and `/magic-find/prices` from the website (CORS for
 `https://skyprogression.dev`, `https://www.skyprogression.dev` and the Astro dev server `http://localhost:4321`).
 
 | Endpoint | What it returns |
@@ -17,6 +17,7 @@ Requests that carry a browser `Origin` header are refused, except `/checklist`, 
 | `/uuid?name=<Minecraft name>` | `{"id": "<32 hex>", "name": "<name>"}` from Mojang, cached for a day (unknown names for 10 minutes). Mojang refuses many Cloudflare addresses (403, seen on the deployed Worker), so the mod asks Mojang itself and uses this only as a fallback; when Mojang refuses the Worker and a relay is configured, the relay looks the name up |
 | `/profile?uuid=<32 hex>[&fresh=1]` | The raw Hypixel `v2/skyblock/profiles` body, passed through unparsed (max 16 MB). `X-Fetched-At` says when it was fetched; `X-Cache` is `HIT`, `STALE` or `MISS` |
 | `/prices` | `{"updatedAt", "prices": {id: {buy, sell, source, updatedAt, available, npc?, npcUpdatedAt?}}, "mayor": [...] \| null, "complete", "bazaarAt"}` |
+| `/magic-find/prices` | `{"updatedAt", "prices": {id: {buy, source, updatedAt}}}`: the IDs in `src/magic-find-ids.json` that have a price, for the website's Magic Find planner (CORS for the website, cached 60 s) |
 | `/resale?tag=<item>&Rarity=...` | `{"price": {...} \| null}`: Coflnet's lowest BIN for one item copy with its modifiers |
 | `/player?ign=` (or `uuid=`)`&view=&profile=&method=&price=&cost=&god=&gear=` | One page of the website's player pages, computed on the relay by the same engine as the mod: `view` is `overview`, `gear`, `upgrades`, `methods`, `start` or `hotm`; `method` a mod `MiningMethod` name (default `MF_GEMS`); `price` `INSTANT_SELL`, `SELL_OFFER` or `NPC_SELL`; `cost` `INSTANT_BUY` (default) or `BUY_ORDER` (Bazaar purchases at the top buy order, which fills only when a seller accepts it; Auction House items stay at the lowest BIN); `god=false` without God Potion; `gear=equipped` (gear view) uses what is worn instead of the best owned. Every answer has `player`, `uuid`, `fetchedAt`, `pricesAt`, `profile`, `profiles`, `api`, the method, price and cost lists (`costMode`, `costModes`) and `model` (skin texture hash and worn armor for the 3D model), plus the view's data. Max 2 MB |
 | `/texture/<hash>` | A skin or player-head PNG from `textures.minecraft.net` (which sends no CORS headers), max 128 KB, cached for a day |
@@ -88,9 +89,9 @@ changes:
 ./gradlew :core:exportPriceIds -PpriceIdsOut=../SkyProgression-API/src/price-ids.json
 ```
 
-`src/magic-find-ids.json` lists the extra IDs the website's Magic Find planner (`/magic-find/`) reads: its
+`src/magic-find-ids.json` lists the IDs the website's Magic Find planner (`/magic-find/`) reads: its
 upgrade sources and the drops of the mobs it covers. `ITEM;RARITY` (for example `PULSE_RING;RARE`) is the lowest
-BIN of that rarity. IDs already in `price-ids.json` are left out.
+BIN of that rarity. The website reads them from `/magic-find/prices`.
 
 ### Resale
 
