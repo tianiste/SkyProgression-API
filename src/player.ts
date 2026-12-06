@@ -2,6 +2,7 @@ import { HttpError, baseHeaders, boundedBytes, boundedJson, boundedText, get, US
 import type { Env } from "./index";
 import { bundleText } from "./prices";
 import { knownUuid, profileEntry, relayUrl, rememberUuid, uuid } from "./profile";
+import { noteRelayUp } from "./lookups";
 import { cached, store } from "./results";
 
 /** The website's player pages (the relay's WebViews); hotm does not depend on the method or prices. */
@@ -62,7 +63,7 @@ export async function player(request: Request, env: Env, ctx: ExecutionContext):
   const bundle = await bundleText(env);
   const named = Date.now();
   const head = { uuid: id, player: id ? name : ign, view, profile, method, price, cost, god, gear };
-  let response = await postWeb(relay, env, head, bundle, null);
+  let response = await postWeb(relay, env, head, bundle, null, ctx);
   const asked = Date.now();
   const timing = [`name;dur=${named - started}`, `relay;dur=${asked - named}`];
   if (response.status === 200) {
@@ -89,7 +90,7 @@ export async function player(request: Request, env: Env, ctx: ExecutionContext):
     }
     const { entry, state } = await profileEntry(id, false, env, ctx);
     const fetched = Date.now();
-    response = await postWeb(relay, env, { ...head, uuid: id, player: name, fetchedAt: new Date(entry.at).toISOString() }, bundle, entry.body);
+    response = await postWeb(relay, env, { ...head, uuid: id, player: name, fetchedAt: new Date(entry.at).toISOString() }, bundle, entry.body, ctx);
     timing.push(`profile;dur=${fetched - asked};desc=${state}`, `upload;dur=${Date.now() - fetched}`);
     if (response.status !== 200) {
       const error = await boundedJson<{ error?: string }>(response, 4096).then((b) => String(b.error ?? "")).catch(() => "");
@@ -105,18 +106,20 @@ export async function player(request: Request, env: Env, ctx: ExecutionContext):
 }
 
 /** POST /web on the relay: the options, the price bundle and (when not null) the profile, spliced in as text (parsing them would cost more CPU than the Worker has). */
-async function postWeb(relay: string, env: Env, head: Record<string, unknown>, bundle: string, data: ArrayBuffer | null): Promise<Response> {
+async function postWeb(relay: string, env: Env, head: Record<string, unknown>, bundle: string, data: ArrayBuffer | null, ctx: ExecutionContext): Promise<Response> {
   const text = JSON.stringify(head);
   const parts: (string | ArrayBuffer)[] = [`${text.slice(0, -1)},"bundle":`, bundle];
   if (data) parts.push(`,"data":`, data);
   parts.push("}");
   try {
-    return await fetch(`${relay}/web`, {
+    const response = await fetch(`${relay}/web`, {
       method: "POST",
       headers: { "User-Agent": USER_AGENT, "Content-Type": "application/json", Accept: "application/json", "X-Relay-Secret": env.RELAY_SECRET!.trim() },
       body: new Blob(parts),
       signal: AbortSignal.timeout(25_000),
     });
+    if (response.status < 500) noteRelayUp(env, ctx);
+    return response;
   } catch {
     throw new HttpError(502, "relay", "The profile server is down. Try again later.");
   }

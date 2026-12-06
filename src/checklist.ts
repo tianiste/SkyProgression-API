@@ -1,9 +1,10 @@
 import { HttpError, baseHeaders, boundedJson, boundedText, USER_AGENT } from "./http";
 import type { Env } from "./index";
+import { noteRelayUp } from "./lookups";
 import { profileEntry, relayUrl, uuid } from "./profile";
 import { cached, store } from "./results";
 
-/** Pages that may call /checklist, /player and /texture from a browser: the website, www and the local Astro dev server. */
+/** Pages that may call /checklist, /player, /texture, /magic-find and /health from a browser: the website, www and the local Astro dev server. */
 const ORIGINS = new Set(["https://skyprogression.dev", "https://www.skyprogression.dev", "http://localhost:4321", "http://127.0.0.1:4321"]);
 const MAX_BODY_BYTES = 128 * 1024;
 const MAX_RESULT_BYTES = 1024 * 1024;
@@ -77,6 +78,7 @@ export async function checklist(request: Request, env: Env, ctx: ExecutionContex
       body: payload,
       signal: AbortSignal.timeout(25_000),
     });
+    if (response.status < 500) noteRelayUp(env, ctx);
   } catch {
     throw new HttpError(502, "relay", "The profile server is down. Try again later.");
   }

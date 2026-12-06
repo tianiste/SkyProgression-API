@@ -1,5 +1,6 @@
 import { HttpError, boundedBytes, boundedJson, get } from "./http";
 import type { Env } from "./index";
+import { noteFailure, noteLookup } from "./lookups";
 
 /** A player's profiles are reused for five minutes; an older copy is served while a refresh runs (stale-while-revalidate). */
 const FRESH_MS = 5 * 60_000;
@@ -67,7 +68,9 @@ async function fetchProfile(uuid: string, env: Env, ctx: ExecutionContext): Prom
   let relayError: HttpError | undefined;
   if (relay && Date.now() >= relaySkipUntil) {
     try {
-      return await fromRelay(relay, uuid, env, ctx);
+      const entry = await fromRelay(relay, uuid, env, ctx);
+      noteLookup("ok", env, ctx);
+      return entry;
     } catch (e) {
       // The relay's key not valid yet (e.g. an application key under review) or the relay down: use this Worker's own
       // key when it has one, and skip the relay for a while instead of asking it on every lookup.
@@ -78,7 +81,12 @@ async function fetchProfile(uuid: string, env: Env, ctx: ExecutionContext): Prom
   }
   if (!key) throw new HttpError(503, "bad_key", "The profile relay has no working Hypixel key.");
   try {
-    return await direct(uuid, key, ctx);
+    const entry = await direct(uuid, key, ctx);
+    // For /health: with a relay configured, a direct answer only shows the relay down when it just failed here (the
+    // website's player pages need it); while the relay is skipped it says nothing about it.
+    if (!relay || relayError?.code === "bad_key") noteLookup("ok", env, ctx);
+    else if (relayError?.code === "relay") noteLookup("relay", env, ctx);
+    return entry;
   } catch (e) {
     if (!(e instanceof HttpError) || e.code !== "bad_key" || !relay) throw e;
     // This Worker's key rejected while the relay was being skipped: the relay's key may have been approved meanwhile.
@@ -86,6 +94,7 @@ async function fetchProfile(uuid: string, env: Env, ctx: ExecutionContext): Prom
       try {
         const entry = await fromRelay(relay, uuid, env, ctx);
         relaySkipUntil = 0;
+        noteLookup("ok", env, ctx);
         return entry;
       } catch (r) {
         if (!(r instanceof HttpError) || !relayFailure(r)) throw r;
@@ -132,7 +141,11 @@ export function relayUrl(env: Env): string | null {
  * on a fixed-IP server running the companion in relay mode. Its answers keep their status and message.
  */
 async function fromRelay(relay: string, uuid: string, env: Env, ctx: ExecutionContext): Promise<Entry> {
-  const response = await get(`${relay}/profile?uuid=${uuid}&fresh=1`, { "X-Relay-Secret": env.RELAY_SECRET!.trim() }, 20_000);
+  const response = await get(`${relay}/profile?uuid=${uuid}&fresh=1`, { "X-Relay-Secret": env.RELAY_SECRET!.trim() }, 20_000).catch((e: unknown) => {
+    // Unreachable (refused or timed out): /health reports the relay down; the error itself stays as it was.
+    noteLookup("relay", env, ctx);
+    throw e;
+  });
   if (response.status !== 200) {
     const message = await boundedJson<{ error?: string }>(response, 4096).then((b) => String(b.error ?? "").slice(0, 160)).catch(() => "");
     if (response.status === 429) throw new HttpError(429, "rate_limited", message || "Hypixel rate limit reached. Wait a few minutes.", 120);
@@ -156,7 +169,8 @@ function store(uuid: string, entry: Entry, ctx: ExecutionContext): Entry {
 function refresh(uuid: string, env: Env, ctx: ExecutionContext): Promise<Entry> {
   let pending = inflight.get(uuid);
   if (!pending) {
-    pending = fetchProfile(uuid, env, ctx).finally(() => inflight.delete(uuid));
+    // Failures count for /health whether a request waits for them or they happen in a background refresh.
+    pending = fetchProfile(uuid, env, ctx).catch((e) => { noteFailure(e, env, ctx); throw e; }).finally(() => inflight.delete(uuid));
     inflight.set(uuid, pending);
   }
   return pending;
