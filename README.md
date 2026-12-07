@@ -8,12 +8,12 @@ holds the Hypixel API key, caches, and rate-limits.
 ## Endpoints
 
 All endpoints answer JSON; all but `/checklist` are `GET`. Errors look like `{"error": "message", "code": "rate_limited"}`.
-Requests that carry a browser `Origin` header are refused, except `/checklist`, `/player`, `/texture` and `/magic-find/*` from the website (CORS for
+Requests that carry a browser `Origin` header are refused, except `/health`, `/checklist`, `/player`, `/texture` and `/magic-find/*` from the website (CORS for
 `https://skyprogression.dev`, `https://www.skyprogression.dev` and the Astro dev server `http://localhost:4321`).
 
 | Endpoint | What it returns |
 | --- | --- |
-| `/health` | `{"ok": true, "ready": <key configured>, "prices": {"updatedAt", "count"} \| null}` |
+| `/health` | `{"ok": true, "ready": <key or relay configured>, "relay": <relay configured>, "prices": {"updatedAt", "count"} \| null, "lookups", "lookupsAt"}`. `lookups` says whether player lookups work right now: `"ok"`, `"bad_key"` (Hypixel rejected the key) or `"relay"` (the profile relay could not be reached). It is the most recent outcome of a profile fetch or relay call (kept in memory and in KV, so `/health` never calls Hypixel); a failure counts for 30 minutes unless a newer outcome replaces it. `lookupsAt` is when that outcome was seen, or `null` before any. CORS for the website, which asks once per session |
 | `/uuid?name=<Minecraft name>` | `{"id": "<32 hex>", "name": "<name>"}` from Mojang, cached for a day (unknown names for 10 minutes). Mojang refuses many Cloudflare addresses (403, seen on the deployed Worker), so the mod asks Mojang itself and uses this only as a fallback; when Mojang refuses the Worker and a relay is configured, the relay looks the name up |
 | `/profile?uuid=<32 hex>[&fresh=1]` | The raw Hypixel `v2/skyblock/profiles` body, passed through unparsed (max 16 MB). `X-Fetched-At` says when it was fetched; `X-Cache` is `HIT`, `STALE` or `MISS` |
 | `/prices` | `{"updatedAt", "prices": {id: {buy, sell, source, updatedAt, available, npc?, npcUpdatedAt?}}, "mayor": [...] \| null, "complete", "bazaarAt"}` |
@@ -115,7 +115,7 @@ counts are per Cloudflare location and approximate.
 
 Cloudflare free plan limits this design stays inside (checked October 2026): 100,000 requests a day, 10 ms CPU
 per request or cron run, 50 subrequests per invocation, 5 cron triggers per account; KV allows 100,000 reads and
-1,000 writes a day. See [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) and
+1,000 writes a day (`/health`'s lookup outcome adds at most one write per isolate every ten minutes, or a minute when it changes). See [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) and
 [KV limits](https://developers.cloudflare.com/kv/platform/limits/).
 Other known limitations (key status, caching, slow first loads on the relay) are listed in
 [the mod repository's docs/LIMITATIONS.md](https://github.com/tianiste/SkyProgression/blob/main/docs/LIMITATIONS.md).

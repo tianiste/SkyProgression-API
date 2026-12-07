@@ -1,6 +1,7 @@
 import { checklist, cors, preflight } from "./checklist";
 import { player, texture } from "./player";
 import { HttpError, error, json } from "./http";
+import { lookupStatus, noteFailure } from "./lookups";
 import { magicFindPrices, priceStatus, prices, refreshPrices, resale } from "./prices";
 import { magicFindProfile, profile, relayUrl, uuid } from "./profile";
 
@@ -48,11 +49,15 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     return magicFindProfile(url, env, ctx);
   }
   if (request.method !== "GET") throw new HttpError(405, "method", "GET required.");
+  if (url.pathname === "/health") {
+    // The website asks once per session whether lookups work (CORS for the same pages as /checklist); not rate limited.
+    // lookups: the most recent profile or relay outcome this Worker saw ("ok", "bad_key" or "relay"), not a new call.
+    cors(request);
+    const [prices, status] = await Promise.all([priceStatus(env).catch(() => null), lookupStatus(env)]);
+    return json({ ok: true, ready: Boolean(env.HYPIXEL_API_KEY?.trim() || relayUrl(env)), relay: Boolean(relayUrl(env)), prices, ...status });
+  }
   // Browsers send Origin on cross-site requests; the mod does not. No CORS: pages cannot use the other endpoints.
   if (request.headers.has("Origin")) throw new HttpError(403, "forbidden", "Browser access is not supported.");
-  if (url.pathname === "/health") {
-    return json({ ok: true, ready: Boolean(env.HYPIXEL_API_KEY?.trim() || relayUrl(env)), relay: Boolean(relayUrl(env)), prices: await priceStatus(env).catch(() => null) });
-  }
   const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
   if (!(await env.IP_LIMIT.limit({ key: ip })).success) throw new HttpError(429, "rate_limited", "Too many requests. Wait a minute.", 60);
   switch (url.pathname) {
@@ -81,12 +86,14 @@ export default {
     try {
       response = await route(request, env, ctx);
     } catch (e) {
+      // A rejected key or an unreachable relay (from any lookup) is what /health reports as lookups failing.
+      noteFailure(e, env, ctx);
       // Never echo upstream bodies or keys; a short generic message is enough for the mod.
       response = error(e instanceof HttpError ? e : new HttpError(502, "upstream", "Data service unavailable. Please try again later."));
     }
     // Allowed pages also need CORS headers on errors, or the browser hides the message.
     const path = new URL(request.url).pathname;
-    if (path === "/checklist" || path === "/player" || path.startsWith("/magic-find/") || path.startsWith("/texture/")) {
+    if (path === "/checklist" || path === "/player" || path === "/health" || path.startsWith("/magic-find/") || path.startsWith("/texture/")) {
       let headers: Record<string, string> = {};
       try { headers = cors(request); } catch { /* Other origins get no CORS headers. */ }
       for (const [k, v] of Object.entries(headers)) response.headers.set(k, v);
