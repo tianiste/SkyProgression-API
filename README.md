@@ -72,8 +72,10 @@ The cron trigger runs every 3 minutes and does one small step each time, so a ru
 
 - Bazaar items: one call to Hypixel's public `v2/skyblock/bazaar` every ~15 minutes. `buy` is the lowest sell
   offer (instant buy), `sell` the highest buy order (instant sell), Bazaar tax not included.
-- Auction House items and level-100 pets: Coflnet `item/price/<id>/current` and `.../bin` lookups, 40 per run
-  (about 235 items, so each quote is at most ~20 minutes old).
+- Auction House items and level-100 pets: Coflnet lookups, 23 items per run (about 235 items, so each quote is at
+  most ~30 minutes old). `buy` is the current lowest BIN (`item/price/<id>/bin`); `sell` is the sell estimate from
+  `item/price/<id>/current`, capped at that BIN. With nothing listed, the item keeps Coflnet's estimate and is marked
+  `available: false`.
 - NPC sell prices: `npc_sell_price` from the official `v2/resources/skyblock/items`, every 6 hours.
 - Mayor and minister perks: `v2/resources/skyblock/election`, every 20 minutes.
 

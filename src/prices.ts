@@ -14,8 +14,11 @@ const NPC_EVERY_MS = 6 * 3600_000;
 const MAYOR_EVERY_MS = 20 * 60_000;
 /** Coflnet quotes younger than this are not refetched. */
 const AUCTION_EVERY_MS = 12 * 60_000;
-/** Coflnet lookups per run (with at most three Hypixel calls, below the 50-subrequest limit). */
-const AUCTION_BATCH = 40;
+/**
+ * Items quoted per run. An Auction House item takes two Coflnet lookups (estimate and lowest BIN), so 23 items are at
+ * most 46 lookups; with at most three Hypixel calls that stays below the 50-subrequest limit.
+ */
+const AUCTION_BATCH = 23;
 const AUCTION_PARALLEL = 6;
 /** A quote that could not be refreshed for this long is dropped, so it reads as unknown instead of stale. */
 const DROP_AFTER_MS = 24 * 3600_000;
@@ -141,32 +144,43 @@ function noQuote(status: number): boolean {
   return status === 404 || status === 204 || status === 400;
 }
 
+/** Coflnet's lowest BIN for a price path such as "ITEM/bin" or "PET_X/bin?Rarity=EPIC"; 0 when nothing is listed, null when the tag is unknown. */
+async function lowestBin(path: string): Promise<number | null> {
+  const response = await get(`https://sky.coflnet.com/api/item/price/${path}`);
+  if (response.status !== 200) return noQuote(response.status) ? null : Promise.reject(new Error(`coflnet ${response.status}`));
+  const lowest = Number((await boundedJson<{ lowest?: number }>(response, 64 * 1024)).lowest ?? 0);
+  return Number.isFinite(lowest) && lowest > 0 ? lowest : 0;
+}
+
 /**
- * Coflnet: current buy/sell for an Auction House item, or the lowest BIN of a "PET_TYPE;RARITY;LEVEL" key
- * (or "ITEM;RARITY" for one rarity of an item, such as a Rare Pulse Ring).
+ * Coflnet: an Auction House item's buy price is its current lowest BIN, and its sell value is Coflnet's current
+ * sell estimate (at most that BIN). Coflnet's "current" buy is not used: for some items (Mithril Cloak, Hardened
+ * Diamond armor) it is an estimate far below any listing. With nothing listed, the item keeps Coflnet's estimate but
+ * is marked unavailable, so it is never shown as a price someone can buy at.
+ * A "PET_TYPE;RARITY;LEVEL" key (or "ITEM;RARITY" for one rarity of an item, such as a Rare Pulse Ring) is its lowest BIN only.
  */
 async function auctionQuote(id: string): Promise<Price | null> {
   if (id.includes(";")) {
     const [tag, rarity, level] = id.split(";");
     const petLevel = level ? `&PetLevel=${encodeURIComponent(level)}` : "";
-    const response = await get(`https://sky.coflnet.com/api/item/price/${encodeURIComponent(tag)}/bin?Rarity=${encodeURIComponent(rarity)}${petLevel}`);
-    if (response.status !== 200) return noQuote(response.status) ? null : Promise.reject(new Error(`coflnet ${response.status}`));
-    const body = await boundedJson<{ lowest?: number }>(response, 64 * 1024);
-    const lowest = Number(body.lowest ?? 0);
+    const lowest = await lowestBin(`${encodeURIComponent(tag)}/bin?Rarity=${encodeURIComponent(rarity)}${petLevel}`);
+    if (lowest === null) return null;
     const what = level ? `level ${level}` : rarity.toLowerCase();
     return { buy: lowest, sell: 0, source: `Auction House lowest BIN, ${what} (Coflnet)`, updatedAt: "Current lowest BIN", available: lowest > 0 };
   }
   const response = await get(`https://sky.coflnet.com/api/item/price/${encodeURIComponent(id)}/current?minAgeSeconds=120`);
   if (response.status !== 200) return noQuote(response.status) ? null : Promise.reject(new Error(`coflnet ${response.status}`));
   const body = await boundedJson<{ buy?: number; sell?: number; available?: number; isAh?: boolean; updatedAt?: string }>(response, 64 * 1024);
-  const buy = Number(body.buy ?? 0);
-  return {
-    buy,
-    sell: Math.max(0, Number(body.sell ?? 0)),
-    source: body.isAh ? "Auction House (Coflnet)" : "Bazaar (Coflnet)",
-    updatedAt: body.updatedAt ?? "Unknown quote time",
-    available: buy > 0 && Number(body.available ?? 0) > 0,
-  };
+  const estimate = Number(body.buy ?? 0);
+  const sell = Math.max(0, Number(body.sell ?? 0));
+  if (!body.isAh) {
+    return { buy: estimate, sell, source: "Bazaar (Coflnet)", updatedAt: body.updatedAt ?? "Unknown quote time", available: estimate > 0 && Number(body.available ?? 0) > 0 };
+  }
+  const lowest = (await lowestBin(`${encodeURIComponent(id)}/bin`)) ?? 0;
+  if (lowest > 0) {
+    return { buy: lowest, sell: sell > 0 ? Math.min(sell, lowest) : 0, source: "Auction House lowest BIN (Coflnet)", updatedAt: new Date().toISOString(), available: true };
+  }
+  return { buy: estimate, sell, source: "Auction House estimate, nothing listed (Coflnet)", updatedAt: body.updatedAt ?? "Unknown quote time", available: false };
 }
 
 async function refreshAuctions(b: Bundle): Promise<number> {
@@ -248,13 +262,13 @@ export async function prices(env: Env): Promise<Response> {
 
 const MAGIC_FIND_IDS: string[] = magicFindIds.items;
 
-/** The Magic Find planner page's prices: only its ids, as { id: { buy, source, updatedAt } } (buy > 0 only). */
+/** The Magic Find planner page's prices: only its ids, as { id: { buy, source, updatedAt } } (available, buy > 0 only). */
 export async function magicFindPrices(env: Env): Promise<Response> {
   const b = JSON.parse(await bundleText(env)) as Bundle;
   const out: Record<string, { buy: number; source: string; updatedAt: string }> = {};
   for (const id of MAGIC_FIND_IDS) {
     const p = b.prices[id];
-    if (p && p.buy > 0) out[id] = { buy: p.buy, source: p.source, updatedAt: p.updatedAt };
+    if (p && p.available && p.buy > 0) out[id] = { buy: p.buy, source: p.source, updatedAt: p.updatedAt };
   }
   return json({ updatedAt: b.updatedAt, prices: out }, 200, { "Cache-Control": "public, max-age=60" });
 }
